@@ -96,6 +96,7 @@ use crate::history_cell::HistoryCell;
 use crate::history_cell::McpToolCallCell;
 use crate::history_cell::PlainHistoryCell;
 use crate::markdown::append_markdown;
+use crate::pre_message_hook::run_pre_message_hook;
 use crate::render::Insets;
 use crate::render::renderable::ColumnRenderable;
 use crate::render::renderable::FlexRenderable;
@@ -1573,6 +1574,17 @@ impl ChatWidget {
         }
     }
 
+    fn maybe_run_pre_hook(&self, text: String) -> String {
+        let Some(project_tui) = self.config.active_project.tui.as_ref() else {
+            return text;
+        };
+        let Some(hook_cmd) = project_tui.pre_message_hook.as_deref() else {
+            return text;
+        };
+
+        run_pre_message_hook(hook_cmd, &text)
+    }
+
     fn submit_user_message(&mut self, user_message: UserMessage) {
         let UserMessage { text, image_paths } = user_message;
         if text.is_empty() && image_paths.is_empty() {
@@ -1598,6 +1610,12 @@ impl ChatWidget {
             });
             return;
         }
+
+        let text = if text.is_empty() {
+            text
+        } else {
+            self.maybe_run_pre_hook(text)
+        };
 
         if !text.is_empty() {
             items.push(UserInput::Text { text: text.clone() });

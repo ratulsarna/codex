@@ -339,10 +339,17 @@ mcp_oauth_credentials_store = "auto"
 # Projects (trust levels)
 ################################################################################
 
-# Mark specific worktrees as trusted. Only "trusted" is recognized.
 [projects]
+# Mark specific worktrees as trusted. Only "trusted" is recognized.
 # [projects."/absolute/path/to/project"]
 # trust_level = "trusted"
+
+# Optional: per-project TUI settings. For example, you can configure a
+# pre-message hook that runs a local script on every TUI message before it is
+# sent to the model:
+#
+# [projects."/absolute/path/to/project".tui]
+# pre_message_hook = "/absolute/path/to/hooks/pre-message.sh"
 
 ################################################################################
 # OpenTelemetry (OTEL) – disabled by default

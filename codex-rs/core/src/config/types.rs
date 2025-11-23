@@ -374,6 +374,11 @@ const fn default_true() -> bool {
     true
 }
 
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProjectTuiConfig {
+    pub pre_message_hook: Option<String>,
+}
+
 /// Settings for notices we display to users via the tui and app-server clients
 /// (primarily the Codex IDE extension). NOTE: these are different from
 /// notifications - notices are warnings, NUX screens, acknowledgements, etc.

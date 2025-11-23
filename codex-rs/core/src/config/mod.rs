@@ -7,6 +7,7 @@ use crate::config::types::Notifications;
 use crate::config::types::OtelConfig;
 use crate::config::types::OtelConfigToml;
 use crate::config::types::OtelExporterKind;
+use crate::config::types::ProjectTuiConfig;
 use crate::config::types::ReasoningSummaryFormat;
 use crate::config::types::SandboxWorkspaceWrite;
 use crate::config::types::ShellEnvironmentPolicy;
@@ -739,6 +740,7 @@ impl From<ConfigToml> for UserSavedConfig {
 #[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct ProjectConfig {
     pub trust_level: Option<TrustLevel>,
+    pub tui: Option<ProjectTuiConfig>,
 }
 
 impl ProjectConfig {
@@ -1019,7 +1021,10 @@ impl Config {
             .collect();
         let active_project = cfg
             .get_active_project(&resolved_cwd)
-            .unwrap_or(ProjectConfig { trust_level: None });
+            .unwrap_or(ProjectConfig {
+                trust_level: None,
+                tui: None,
+            });
 
         let SandboxPolicyResolution {
             policy: mut sandbox_policy,
@@ -1377,6 +1382,8 @@ mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
 
+    use std::collections::HashMap;
+    use std::path::Path;
     use std::time::Duration;
     use tempfile::TempDir;
 
@@ -1423,6 +1430,75 @@ persistence = "none"
         let tui = parsed.tui.expect("config should include tui section");
 
         assert_eq!(tui.notifications, Notifications::Enabled(true));
+    }
+
+    #[test]
+    fn project_tui_config_deserializes_from_toml() {
+        let project_path = "/tmp/project";
+        let cfg = format!(
+            r#"
+[projects."{project_path}"]
+trust_level = "trusted"
+
+[projects."{project_path}".tui]
+pre_message_hook = "/tmp/hooks/pre-message.sh"
+"#
+        );
+
+        let parsed =
+            toml::from_str::<ConfigToml>(&cfg).expect("project TUI config should deserialize");
+        let project = parsed
+            .get_active_project(Path::new(project_path))
+            .expect("active project should be resolved");
+
+        assert_eq!(project.trust_level, Some(TrustLevel::Trusted));
+        assert_eq!(
+            project
+                .tui
+                .as_ref()
+                .and_then(|tui| tui.pre_message_hook.as_deref()),
+            Some("/tmp/hooks/pre-message.sh"),
+        );
+    }
+
+    #[test]
+    fn project_tui_config_loads_into_active_project() -> std::io::Result<()> {
+        let codex_home = TempDir::new()?;
+        let project_dir = codex_home.path().join("project");
+        std::fs::create_dir_all(&project_dir)?;
+
+        let cfg = ConfigToml {
+            projects: Some(HashMap::from([(
+                project_dir.to_string_lossy().to_string(),
+                ProjectConfig {
+                    trust_level: None,
+                    tui: Some(ProjectTuiConfig {
+                        pre_message_hook: Some("/tmp/hooks/pre-message.sh".to_string()),
+                    }),
+                },
+            )])),
+            ..Default::default()
+        };
+
+        let config = Config::load_from_base_config_with_overrides(
+            cfg,
+            ConfigOverrides {
+                cwd: Some(project_dir.clone()),
+                ..Default::default()
+            },
+            codex_home.path().to_path_buf(),
+        )?;
+
+        assert_eq!(
+            config
+                .active_project
+                .tui
+                .as_ref()
+                .and_then(|tui| tui.pre_message_hook.as_deref()),
+            Some("/tmp/hooks/pre-message.sh"),
+        );
+
+        Ok(())
     }
 
     #[test]
@@ -2989,7 +3065,10 @@ model_verbosity = "high"
                 use_experimental_use_rmcp_client: false,
                 features: Features::with_defaults(),
                 active_profile: Some("o3".to_string()),
-                active_project: ProjectConfig { trust_level: None },
+                active_project: ProjectConfig {
+                    trust_level: None,
+                    tui: None,
+                },
                 windows_wsl_setup_acknowledged: false,
                 notices: Default::default(),
                 disable_paste_burst: false,
@@ -3061,7 +3140,10 @@ model_verbosity = "high"
             use_experimental_use_rmcp_client: false,
             features: Features::with_defaults(),
             active_profile: Some("gpt3".to_string()),
-            active_project: ProjectConfig { trust_level: None },
+            active_project: ProjectConfig {
+                trust_level: None,
+                tui: None,
+            },
             windows_wsl_setup_acknowledged: false,
             notices: Default::default(),
             disable_paste_burst: false,
@@ -3148,7 +3230,10 @@ model_verbosity = "high"
             use_experimental_use_rmcp_client: false,
             features: Features::with_defaults(),
             active_profile: Some("zdr".to_string()),
-            active_project: ProjectConfig { trust_level: None },
+            active_project: ProjectConfig {
+                trust_level: None,
+                tui: None,
+            },
             windows_wsl_setup_acknowledged: false,
             notices: Default::default(),
             disable_paste_burst: false,
@@ -3221,7 +3306,10 @@ model_verbosity = "high"
             use_experimental_use_rmcp_client: false,
             features: Features::with_defaults(),
             active_profile: Some("gpt5".to_string()),
-            active_project: ProjectConfig { trust_level: None },
+            active_project: ProjectConfig {
+                trust_level: None,
+                tui: None,
+            },
             windows_wsl_setup_acknowledged: false,
             notices: Default::default(),
             disable_paste_burst: false,
@@ -3504,6 +3592,7 @@ trust_level = "untrusted"
             test_path.to_string_lossy().to_string(),
             ProjectConfig {
                 trust_level: Some(TrustLevel::Untrusted),
+                tui: None,
             },
         );
 

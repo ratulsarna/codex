@@ -12,6 +12,7 @@ use codex_core::CodexAuth;
 use codex_core::config::Config;
 use codex_core::config::ConfigOverrides;
 use codex_core::config::ConfigToml;
+use codex_core::config::types::ProjectTuiConfig;
 use codex_core::protocol::AgentMessageDeltaEvent;
 use codex_core::protocol::AgentMessageEvent;
 use codex_core::protocol::AgentReasoningDeltaEvent;
@@ -51,6 +52,7 @@ use codex_protocol::plan_tool::PlanItemArg;
 use codex_protocol::plan_tool::StepStatus;
 use codex_protocol::plan_tool::UpdatePlanArgs;
 use codex_protocol::protocol::CodexErrorInfo;
+use codex_protocol::user_input::UserInput;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyModifiers;
@@ -58,6 +60,7 @@ use insta::assert_snapshot;
 use pretty_assertions::assert_eq;
 use std::path::PathBuf;
 use tempfile::NamedTempFile;
+use tempfile::TempPath;
 use tempfile::tempdir;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::mpsc::unbounded_channel;
@@ -87,6 +90,19 @@ fn snapshot(percent: f64) -> RateLimitSnapshot {
         secondary: None,
         credits: None,
     }
+}
+
+#[cfg(unix)]
+fn write_hook_script(contents: &str) -> std::io::Result<TempPath> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let script = NamedTempFile::new()?;
+    std::fs::write(script.path(), contents)?;
+    let path = script.into_temp_path();
+    let mut permissions = std::fs::metadata(&path)?.permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(&path, permissions)?;
+    Ok(path)
 }
 
 #[test]
@@ -142,6 +158,100 @@ fn resumed_initial_messages_render_history() {
         text_blob.contains("assistant reply"),
         "expected replayed agent message",
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn pre_message_hook_transforms_submitted_text() -> std::io::Result<()> {
+    let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual();
+    let hook = write_hook_script("#!/usr/bin/env bash\ncat\nprintf '\\ntransformed'\n")?;
+    chat.config.active_project.tui = Some(ProjectTuiConfig {
+        pre_message_hook: Some(hook.to_string_lossy().to_string()),
+    });
+
+    chat.submit_user_message(UserMessage {
+        text: "hello world".to_string(),
+        image_paths: Vec::new(),
+    });
+
+    match op_rx.try_recv() {
+        Ok(Op::UserInput { items }) => {
+            assert_eq!(items.len(), 1);
+            match &items[0] {
+                UserInput::Text { text } => assert_eq!(text, "hello world\ntransformed"),
+                other => panic!("unexpected user input: {other:?}"),
+            }
+        }
+        other => panic!("unexpected op: {other:?}"),
+    }
+
+    match op_rx.try_recv() {
+        Ok(Op::AddToHistory { text }) => assert_eq!(text, "hello world\ntransformed"),
+        other => panic!("unexpected second op: {other:?}"),
+    }
+
+    let cells = drain_insert_history(&mut rx);
+    let transcript = lines_to_single_string(cells.last().expect("history cell"));
+    assert!(
+        transcript.contains("hello world"),
+        "expected transformed text in history"
+    );
+    assert!(
+        transcript.contains("transformed"),
+        "expected transformed text in history"
+    );
+
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn pre_message_hook_ignores_shell_commands() -> std::io::Result<()> {
+    let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual();
+    let hook = write_hook_script("#!/usr/bin/env bash\necho should_not_run\n")?;
+    chat.config.active_project.tui = Some(ProjectTuiConfig {
+        pre_message_hook: Some(hook.to_string_lossy().to_string()),
+    });
+
+    chat.submit_user_message(UserMessage {
+        text: "!echo hi".to_string(),
+        image_paths: Vec::new(),
+    });
+
+    match op_rx.try_recv() {
+        Ok(Op::RunUserShellCommand { command }) => assert_eq!(command, "echo hi"),
+        other => panic!("expected shell command op, got {other:?}"),
+    }
+    assert_matches!(op_rx.try_recv(), Err(TryRecvError::Empty));
+    assert!(drain_insert_history(&mut rx).is_empty());
+
+    Ok(())
+}
+
+#[test]
+fn pre_message_hook_skipped_for_image_only_messages() -> std::io::Result<()> {
+    let (mut chat, mut rx, mut op_rx) = make_chatwidget_manual();
+    chat.config.active_project.tui = Some(ProjectTuiConfig {
+        pre_message_hook: Some("/does/not/run".to_string()),
+    });
+
+    let image = NamedTempFile::new()?;
+    chat.submit_user_message(UserMessage {
+        text: String::new(),
+        image_paths: vec![image.path().to_path_buf()],
+    });
+
+    match op_rx.try_recv() {
+        Ok(Op::UserInput { items }) => {
+            assert_eq!(items.len(), 1);
+            assert_matches!(items.first(), Some(UserInput::LocalImage { .. }));
+        }
+        other => panic!("unexpected op: {other:?}"),
+    }
+    assert_matches!(op_rx.try_recv(), Err(TryRecvError::Empty));
+    assert!(drain_insert_history(&mut rx).is_empty());
+
+    Ok(())
 }
 
 /// Entering review mode uses the hint provided by the review request.

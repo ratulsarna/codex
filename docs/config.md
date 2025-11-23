@@ -349,6 +349,27 @@ This is reasonable to use if Codex is running in an environment that provides it
 
 Though using this option may also be necessary if you try to use Codex in environments where its native sandboxing mechanisms are unsupported, such as older Linux kernels or on Windows.
 
+### projects (per-project settings)
+
+The optional `[projects]` table lets you attach configuration to specific worktrees or directories. Keys are absolute paths (as strings); values are project configs:
+
+```toml
+[projects]
+[projects."/absolute/path/to/project"]
+trust_level = "trusted"
+```
+
+The `trust_level` influences sandboxing and approval defaults for that project. See the example config for a full reference.
+
+Some settings are specific to the TUI. For example, you can configure a **pre-message hook** that runs a local script for every message you submit in the TUI before it is sent to the model:
+
+```toml
+[projects."/absolute/path/to/project".tui]
+pre_message_hook = "/absolute/path/to/hooks/pre-message.sh"
+```
+
+The hook receives the raw message text on stdin and should emit the final message text on stdout. If the hook fails, times out, or prints nothing, Codex will fall back to the original message.
+
 ### tools.\*
 
 Use the optional `[tools]` table to toggle built-in tools that the agent may call. `web_search` stays off unless you opt in, while `view_image` is now enabled by default:
